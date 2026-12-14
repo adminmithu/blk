@@ -1434,7 +1434,7 @@ def handle_message(msg):
                 extra.insert(0, f"📌 Pinned: <code>{html.escape(pinned)}</code>")
             send(chat_id, welcome + ("\n" + "\n".join(extra) if extra else ""),
                  keyboard=KEYBOARD)
-    elif text in ("📧 New Mail", "/new"):
+    elif text in ("📧 New Mail", "/new", "/newmail"):
         give_mails(chat_id, 1)
     elif text in ("📦 Bulk", "/bulk"):
         bulk_menu(chat_id)
@@ -2705,6 +2705,13 @@ def main():
             input("Enter chap diye bondho koro...")
         return
     me = tg("getMe")["result"]
+    # Telegram / menu command list
+    try:
+        tg("setMyCommands", commands=[
+            {"command": "start", "description": "👑 Premium menu kholo"},
+        ])
+    except Exception as e:
+        print("setMyCommands error:", e)
     print(f"Bot chalu: @{me.get('username')}  (provider: mailmomy.com only)")
     print("Bondho korte Ctrl+C chapo.")
     threading.Thread(target=auto_checker, daemon=True).start()
