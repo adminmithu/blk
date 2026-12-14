@@ -163,9 +163,15 @@ def active_domains():
     if time.time() - _domains["at"] > 3600:
         try:
             data = http_json(f"{BASE}/api/domains/active")
-            clean = [d for d in data
-                     if re.fullmatch(r"[a-z0-9.-]+\.[a-z]{2,}", d or "")
-                     and "ip6" not in d and len(d) <= 30]
+            if isinstance(data, dict):  # kokhono {"domains": [...]} ashle
+                data = data.get("domains") or data.get("data") or []
+            clean = []
+            for d in data if isinstance(data, list) else []:
+                d = str(d or "").strip().lower().lstrip("@")
+                if (re.fullmatch(r"[a-z0-9.-]+\.[a-z]{2,}", d)
+                        and "ip6" not in d and len(d) <= 50
+                        and d not in clean):
+                    clean.append(d)
             if clean:
                 _domains["list"] = clean
                 _domains["at"] = time.time()
@@ -507,8 +513,15 @@ def get_domain(chat_id):
 
 
 def set_domain(chat_id, domain):
+    # settings table e onek column ache (ALTER diye add kora), tai
+    # column naam diye upsert korte hobe — VALUES(?,?) dile
+    # "table settings has N columns but 2 values were supplied" error
+    # hoye domain select chupchap fail korto (v6.3 fix).
     with db_lock:
-        db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (chat_id, domain))
+        db.execute(
+            "INSERT INTO settings(chat_id, domain) VALUES(?,?) "
+            "ON CONFLICT(chat_id) DO UPDATE SET domain=excluded.domain",
+            (chat_id, domain))
         db.commit()
 
 
@@ -1391,8 +1404,14 @@ def handle_message(msg):
               "Admin on korlei abar cholbe ✨"]), keyboard=KEYBOARD)
         return
     # pending text input (custom mail / broadcast / ban / domain search)
+    # Menu button chaple seta pending input hisebe nio na — pending
+    # cancel kore button er kaj tai hobe (v6.3 fix: age 🌐 Domain /
+    # 🗂 My Mails chapleo pending action e dhuke jeto).
     action = PENDING.pop(chat_id, None)
-    if action and not text.startswith("/") and "📧" not in text and "📦" not in text:
+    is_menu_button = (text in BUTTON_FEATURE or text == "👑 Admin Panel"
+                      or re.fullmatch(r"(?i)bulk\s+\d+", text)
+                      or text.startswith("📦 Bulk "))
+    if action and not text.startswith("/") and not is_menu_button:
         handle_pending(chat_id, action, text)
         return
     if text.startswith("/start") or text == "start":
@@ -2509,7 +2528,8 @@ def handle_callback(cb):
         if arg != "same":
             domain_menu(chat_id, int(arg))
     elif data.startswith("dom:"):
-        domain = data[4:]
+        domain = data[4:].strip().lower()
+        PENDING.pop(chat_id, None)
         set_domain(chat_id, domain)
         label = "🤖 Auto (random domain)" if domain == "auto" else f"🌐 {domain}"
         send(chat_id, "✅🌐 𝗗𝗼𝗺𝗮𝗶𝗻 𝗦𝗲𝘁 🌐✅\n━━━━━━━━━━━━━━\n"
