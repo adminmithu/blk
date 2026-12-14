@@ -567,6 +567,8 @@ def set_setting(chat_id, col, value):
 
 
 PENDING = {}  # chat_id -> action waiting for text input
+_rate_hits = {}
+_last_error_alert = [0]
 UNLOCKED = set()  # PIN unlocked chat_ids (bot restart hole abar PIN lagbe)
 
 # Prottek button er on/off switch (Admin Panel theke)
@@ -632,6 +634,9 @@ FEATURES = [
     ("festival_theme", "🌙 Festival Theme"),
     ("daily_quote", "💌 Daily Quote"),
     ("monthly_champion", "🏆 Monthly Champion"),
+    ("auto_backup", "💾 Auto Backup"), ("error_alert", "🚨 Error Alert"),
+    ("rate_limit", "🛡️ Rate Limit"), ("welcome_bonus", "👋 Welcome Bonus"),
+    ("admin_summary", "📊 Admin Summary"), ("restart_notice", "🔄 Restart Notice"),
 ]
 BUTTON_FEATURE = {
     "📧 New Mail": "new_mail", "📦 Bulk": "bulk", "✏️ Custom Mail": "custom",
@@ -887,14 +892,14 @@ WELCOME = (
 def keyboard_for(chat_id):
     """User shudhu ON feature er button dekhbe. Admin Panel shudhu admin dekhbe.
     Admin nije shob button dekhbe."""
-    if is_admin(chat_id):
-        return KEYBOARD
     rows = []
     for row in KEYBOARD:
         kept = []
         for btn in row:
             text = btn["text"]
             if text == "👑 Admin Panel":
+                if is_admin(chat_id):
+                    kept.append(btn)
                 continue
             feat = BUTTON_FEATURE.get(text)
             if feat and not feature_on(feat):
@@ -1324,6 +1329,22 @@ def handle_message(msg):
     if m and int(m.group(1)) != chat_id:
         ref = int(m.group(1))
     is_new = ensure_user(chat_id, name, ref)
+    if is_new and feature_on("welcome_bonus") and not is_admin(chat_id):
+        def _welcome_bonus():
+            send(chat_id, premium_card("👋🎉", "Welcome Bonus Premium",
+                 ["🎉 Notun user hisebe 3 ta bonus mail pele 👇"]))
+            give_mails(chat_id, 3)
+        threading.Timer(2, _welcome_bonus).start()
+    if feature_on("rate_limit") and not is_admin(chat_id):
+        now_ts = time.time()
+        hits = [t for t in _rate_hits.get(chat_id, []) if now_ts - t < 60]
+        hits.append(now_ts)
+        _rate_hits[chat_id] = hits
+        if len(hits) > 30:
+            if len(hits) == 31:
+                send(chat_id, premium_card("🛡️💎", "Rate Limit Premium",
+                     ["Ektu aste chapo 🛡️", "1 minute por abar try koro"]))
+            return
     if is_new and ref:
         send(ref, premium_card("🎁🔗", "Referral Bonus Premium",
              ["🎉 Tomar invite e notun user join koreche!",
@@ -2663,6 +2684,41 @@ def extra_loops():
                              [f"🎉 Tumi masher champion! 🔑 {champ[1]} code",
                               "Bonus: 📦 20 ta premium mail 👇"]))
                         give_mails(champ[0], 20)
+            # auto backup prottek din raat 11:50
+            if (feature_on("auto_backup") and ADMIN_ID and now.hour == 23
+                    and now.minute == 50):
+                stamp = now.strftime("%Y-%m-%d")
+                with db_lock:
+                    row = db.execute("SELECT value FROM state WHERE key='backup_last'").fetchone()
+                if not row or row[0] != stamp:
+                    set_state("backup_last", stamp)
+                    try:
+                        with open(DB_PATH, "rb") as f:
+                            data = f.read()
+                        send_document(int(ADMIN_ID), f"backup_{stamp}.db", data,
+                                      "💾👑 Auto Backup Premium — bot database")
+                    except Exception as e:
+                        error_alert("auto backup", e)
+            # admin summary prottek raat 11:55
+            if (feature_on("admin_summary") and ADMIN_ID and now.hour == 23
+                    and now.minute == 55):
+                stamp = now.strftime("%Y-%m-%d")
+                with db_lock:
+                    row = db.execute("SELECT value FROM state WHERE key='summary_last'").fetchone()
+                if not row or row[0] != stamp:
+                    set_state("summary_last", stamp)
+                    with db_lock:
+                        users = db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+                        new_users = db.execute("SELECT COUNT(*) FROM users WHERE joined>?",
+                                               (time.time() - 86400,)).fetchone()[0]
+                        mails = db.execute("SELECT COUNT(*) FROM inboxes WHERE created>?",
+                                           (time.time() - 86400,)).fetchone()[0]
+                        codes = db.execute("SELECT COUNT(*) FROM codes WHERE at>?",
+                                           (time.time() - 86400,)).fetchone()[0]
+                    send(int(ADMIN_ID), premium_card("📊👑", "Admin Summary Premium",
+                         [f"👥 Mot user: {users} jon (aj notun {new_users})",
+                          f"📧 Aj mail: {mails} ta",
+                          f"🔑 Aj code: {codes} ta"]))
             # auto extend
             if feature_on("auto_extend"):
                 with db_lock:
@@ -2709,6 +2765,21 @@ def extra_loops():
         time.sleep(60)
 
 
+def error_alert(where, err):
+    if not (ADMIN_ID and feature_on("error_alert")):
+        return
+    if time.time() - _last_error_alert[0] < 300:
+        return
+    _last_error_alert[0] = time.time()
+    try:
+        send(int(ADMIN_ID), premium_card("🚨👑", "Error Alert Premium",
+             [f"⚠️ Bot e error hoyeche: {where}",
+              f"🧾 {html.escape(str(err)[:200])}",
+              "Bot cholche, chinta nai — check kore nio"]))
+    except Exception:
+        pass
+
+
 def main():
     if not BOT_TOKEN or "tomar" in BOT_TOKEN:
         print("BOT_TOKEN nai! .env / Environment e BOT_TOKEN bosao (BotFather theke nao).")
@@ -2724,6 +2795,13 @@ def main():
     except Exception as e:
         print("setMyCommands error:", e)
     print(f"Bot chalu: @{me.get('username')}  (provider: mailmomy.com only)")
+    if ADMIN_ID and feature_on("restart_notice"):
+        try:
+            send(int(ADMIN_ID), premium_card("🔄👑", "Restart Notice Premium",
+                 [f"✅ Bot abar chalu holo: @{me.get('username')}",
+                  f"🕐 {datetime.now(DHAKA).strftime('%d %b, %I:%M %p')} (Dhaka)"]))
+        except Exception:
+            pass
     print("Bondho korte Ctrl+C chapo.")
     threading.Thread(target=auto_checker, daemon=True).start()
     threading.Thread(target=daily_report_loop, daemon=True).start()
@@ -2759,10 +2837,14 @@ def main():
             updates = tg("getUpdates", **params).get("result", [])
             for upd in updates:
                 offset = upd["update_id"] + 1
-                if "message" in upd:
-                    handle_message(upd["message"])
-                elif "callback_query" in upd:
-                    handle_callback(upd["callback_query"])
+                try:
+                    if "message" in upd:
+                        handle_message(upd["message"])
+                    elif "callback_query" in upd:
+                        handle_callback(upd["callback_query"])
+                except Exception as e:
+                    print("handle error:", e)
+                    error_alert("message handle", e)
         except KeyboardInterrupt:
             print("\nBondho kora holo.")
             return
