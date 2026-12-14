@@ -119,6 +119,10 @@ def tg(method, **params):
 
 
 def send(chat_id, text, keyboard=None, inline=None):
+    # Jekhane user er input er opekkha, sekhane ❌ Cancel button auto ashbe
+    if inline is None and keyboard and globals().get("PENDING", {}).get(chat_id):
+        inline = [[{"text": "❌ Cancel", "callback_data": "cancel"}]]
+        keyboard = None
     params = {"chat_id": chat_id, "text": text, "parse_mode": "HTML",
               "disable_web_page_preview": True}
     if keyboard:
@@ -1016,7 +1020,8 @@ def domain_menu(chat_id, page=0):
     if page < pages - 1:
         nav.append({"text": "Next ➡️", "callback_data": f"dompage:{page+1}"})
     inline.append(nav)
-    inline.append([{"text": "🔍 Domain Search", "callback_data": "domsearch"}])
+    inline.append([{"text": "🔍 Domain Search", "callback_data": "domsearch"},
+                   {"text": "❌ Cancel", "callback_data": "cancel"}])
     now = "Auto (random)" if current == "auto" else current
     send(chat_id,
          "👑🌐 𝗗𝗼𝗺𝗮𝗶𝗻 𝗣𝗿𝗲𝗺𝗶𝘂𝗺 🌐👑\n"
@@ -1064,6 +1069,7 @@ def bulk_menu(chat_id):
         [{"text": "📦 Bulk 20", "callback_data": "bulk:20"},
          {"text": "📦 Bulk 50", "callback_data": "bulk:50"},
          {"text": "📦 Bulk 100", "callback_data": "bulk:100"}],
+        [{"text": "❌ Cancel", "callback_data": "cancel"}],
     ]
     send(chat_id,
          "👑📦 𝗕𝘂𝗹𝗸 𝗠𝗮𝗶𝗹 𝗣𝗿𝗲𝗺𝗶𝘂𝗺 📦👑\n"
@@ -2215,7 +2221,12 @@ def handle_callback(cb):
             tg("answerCallbackQuery", callback_query_id=cb["id"])
         except Exception:
             pass
-    if data.startswith("len:"):
+    if data == "cancel":
+        PENDING.pop(chat_id, None)
+        send(chat_id, premium_card("❌💎", "Cancel Premium",
+             ["Thik ache, cancel kore dilam ✅",
+              "👇 Menu theke abar select koro"]), keyboard=KEYBOARD)
+    elif data.startswith("len:"):
         set_setting(chat_id, "mail_length", data[4:])
         send(chat_id, premium_card("📏✅", "Mail Length Premium",
              [f"👉 Length: {data[4:] or 'normal'} 👈"]), keyboard=KEYBOARD)
